@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from auth import current_user, require_roles
 from db import audit, connect, row_to_dict
 from locks import acquire_lock, release_lock
+from oracle_policy import official_mark
 from policies import (
     apply_fill_to_position,
     assert_writable_role,
@@ -38,10 +39,7 @@ def _refresh_margin(conn, sleeve_id: int, leverage: float = 1.0) -> None:
     used = 0.0
     upnl = 0.0
     for p in positions:
-        mark_row = conn.execute(
-            "SELECT mark FROM mark_prices WHERE instrument_id=?", (p["instrument_id"],)
-        ).fetchone()
-        mark = mark_row["mark"] if mark_row else p["avg_entry"]
+        mark, _ms = official_mark(conn, p["instrument_id"], p["avg_entry"])
         used += used_margin(p["qty"], mark, leverage)
         upnl += p["qty"] * (mark - p["avg_entry"])
     equity = sleeve["base_equity"] + upnl
@@ -101,7 +99,8 @@ def match_ticket(body: MatchBody, user=Depends(require_roles("admin", "trader"))
             if fill_qty <= 0 or fill_qty > remain + 1e-12:
                 raise HTTPException(400, "成交数量非法")
             if ticket["order_type"] == "market":
-                px = body.fill_price if body.fill_price is not None else (mark["mark"] if mark else 0)
+                _official_px, _msrc = official_mark(conn, ticket["instrument_id"], 0.0)
+                px = body.fill_price if body.fill_price is not None else _official_px
             else:
                 px = body.fill_price if body.fill_price is not None else ticket["price"]
                 if ticket["side"] == "buy" and px > ticket["price"] + 1e-12:

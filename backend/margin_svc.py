@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from auth import current_user, require_roles
 from db import audit, connect, row_to_dict
 from locks import acquire_lock, release_lock
+from oracle_policy import official_mark
 from policies import (
     apply_fill_to_position,
     assert_writable_role,
@@ -45,10 +46,7 @@ def recompute(sleeve_id: int, user=Depends(require_roles("admin", "trader"))):
         upnl = 0.0
         realized = 0.0
         for p in positions:
-            mark_row = conn.execute(
-                "SELECT mark FROM mark_prices WHERE instrument_id=?", (p["instrument_id"],)
-            ).fetchone()
-            mark = mark_row["mark"] if mark_row else p["avg_entry"]
+            mark, _ms = official_mark(conn, p["instrument_id"], p["avg_entry"])
             used += used_margin(p["qty"], mark, 5.0)
             upnl += p["qty"] * (mark - p["avg_entry"])
             realized += p["realized_pnl"]
@@ -99,6 +97,9 @@ def enqueue_liq(body: EnqueueLiqBody, user=Depends(require_roles("admin", "trade
         ).fetchone()
         if not mark:
             raise HTTPException(409, "缺标记价")
+        official_px, _msrc = official_mark(conn, body.instrument_id, 0.0)
+        if official_px <= 0:
+            raise HTTPException(409, "缺可入正式标记价")
         qty = body.qty if body.qty is not None else abs(pos["qty"])
         n = conn.execute("SELECT COUNT(*) c FROM liquidation_queue").fetchone()["c"] + 1
         code = liq_code(n)
@@ -106,7 +107,7 @@ def enqueue_liq(body: EnqueueLiqBody, user=Depends(require_roles("admin", "trade
         cur = conn.execute(
             "INSERT INTO liquidation_queue(code,sleeve_id,instrument_id,qty,trigger_mark,status,created_at,executed_at,note)"
             " VALUES(?,?,?,?,?,?,?,?,?)",
-            (code, body.sleeve_id, body.instrument_id, qty, mark["mark"], "queued", now, None, body.note),
+            (code, body.sleeve_id, body.instrument_id, qty, official_px, "queued", now, None, body.note),
         )
         lid = cur.lastrowid
         conn.execute(

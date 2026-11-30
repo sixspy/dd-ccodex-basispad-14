@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from auth import current_user, require_roles
 from db import audit, connect, row_to_dict
 from locks import acquire_lock, release_lock
+from oracle_policy import bridge_state, official_mark
 from policies import assert_writable_role, settle_batch_code, unrealized_pnl
 
 router = APIRouter(prefix="/api/settle", tags=["settle"])
@@ -28,7 +29,14 @@ def list_batches(status: str | None = None, user=Depends(current_user)):
         args.append(status)
     sql += " ORDER BY id DESC"
     with connect() as conn:
-        return [dict(r) for r in conn.execute(sql, args).fetchall()]
+        st = bridge_state(conn)
+        out = []
+        for r in conn.execute(sql, args).fetchall():
+            item = dict(r)
+            item["oracle_bridge_state"] = st["state"]
+            item["oracle_write_ban"] = bool(st["write_ban"])
+            out.append(item)
+        return out
 
 
 @router.get("/batches/{bid}")
@@ -38,7 +46,13 @@ def get_batch(bid: int, user=Depends(current_user)):
         if not row:
             raise HTTPException(404, "批次不存在")
         items = [dict(r) for r in conn.execute("SELECT * FROM settle_items WHERE batch_id=?", (bid,)).fetchall()]
-        return {**dict(row), "items": items}
+        st = bridge_state(conn)
+        return {
+            **dict(row),
+            "items": items,
+            "oracle_bridge_state": st["state"],
+            "oracle_write_ban": bool(st["write_ban"]),
+        }
 
 
 @router.post("/batches")
@@ -58,10 +72,7 @@ def create_batch(body: BatchBody, user=Depends(require_roles("admin", "trader"))
         funding_count = 0
         mtm_total = 0.0
         for p in conn.execute("SELECT * FROM positions").fetchall():
-            mark = conn.execute(
-                "SELECT mark FROM mark_prices WHERE instrument_id=?", (p["instrument_id"],)
-            ).fetchone()
-            m = mark["mark"] if mark else p["avg_entry"]
+            m, _mark_source = official_mark(conn, p["instrument_id"], p["avg_entry"])
             upnl = unrealized_pnl(p["qty"], p["avg_entry"], m)
             fund = conn.execute(
                 "SELECT COALESCE(SUM(payment),0) s FROM funding_ledgers WHERE sleeve_id=? AND instrument_id=? AND status='accrued'",
@@ -81,7 +92,11 @@ def create_batch(body: BatchBody, user=Depends(require_roles("admin", "trader"))
         )
         audit(conn, user["username"], "create", "settle_batch", bid, code)
         conn.commit()
-        return row_to_dict(conn.execute("SELECT * FROM settle_batches WHERE id=?", (bid,)).fetchone())
+        return {
+            **row_to_dict(conn.execute("SELECT * FROM settle_batches WHERE id=?", (bid,)).fetchone()),
+            "oracle_bridge_state": bridge_state(conn)["state"],
+            "oracle_write_ban": bool(bridge_state(conn)["write_ban"]),
+        }
 
 
 @router.post("/batches/{bid}/lock")

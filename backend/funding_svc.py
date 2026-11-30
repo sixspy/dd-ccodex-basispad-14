@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from auth import current_user, require_roles
 from db import audit, connect, row_to_dict
 from locks import acquire_lock, release_lock
+from oracle_policy import official_mark
 from policies import assert_writable_role, funding_payment
 
 router = APIRouter(prefix="/api/funding", tags=["funding"])
@@ -57,10 +58,8 @@ def create_snapshot(body: SnapshotBody, user=Depends(require_roles("admin", "tra
             raise HTTPException(404, "标的不存在")
         if conn.execute("SELECT 1 FROM funding_snapshots WHERE code=?", (body.code,)).fetchone():
             raise HTTPException(409, "code 已存在")
-        mark_row = conn.execute(
-            "SELECT mark FROM mark_prices WHERE instrument_id=?", (body.instrument_id,)
-        ).fetchone()
-        mark = body.mark_price if body.mark_price is not None else (mark_row["mark"] if mark_row else 0)
+        official_px, _msrc = official_mark(conn, body.instrument_id, 0.0)
+        mark = body.mark_price if body.mark_price is not None else official_px
         now = time.time()
         cur = conn.execute(
             "INSERT INTO funding_snapshots(code,instrument_id,rate,mark_price,status,period_start,period_end,created_at,note)"

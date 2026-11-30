@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 
 from auth import current_user
 from db import connect
+from oracle_policy import bridge_state, official_mark
 from policies import unrealized_pnl
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -34,11 +35,12 @@ def summary(user=Depends(current_user)):
         wallet_bal = conn.execute("SELECT COALESCE(SUM(balance),0) s FROM wallets").fetchone()["s"]
         upnl = 0.0
         for p in conn.execute("SELECT * FROM positions WHERE qty != 0").fetchall():
-            mark = conn.execute(
-                "SELECT mark FROM mark_prices WHERE instrument_id=?", (p["instrument_id"],)
-            ).fetchone()
-            m = mark["mark"] if mark else p["avg_entry"]
+            m, _ms = official_mark(conn, p["instrument_id"], p["avg_entry"])
             upnl += unrealized_pnl(p["qty"], p["avg_entry"], m)
+        st = bridge_state(conn)
+        rejected_writes = conn.execute(
+            "SELECT COUNT(*) c FROM mark_write_ledger WHERE verdict='rejected'"
+        ).fetchone()["c"]
         return {
             "instruments": instruments,
             "active_sleeves": sleeves,
@@ -50,4 +52,7 @@ def summary(user=Depends(current_user)):
             "official_settle_batches": official_settle,
             "wallet_balance_sum": wallet_bal,
             "aggregate_upnl": upnl,
+            "oracle_bridge_state": st["state"],
+            "oracle_write_ban": bool(st["write_ban"]),
+            "oracle_rejected_writes": rejected_writes,
         }

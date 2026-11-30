@@ -4,10 +4,16 @@ window.HistoryView = {
   <div class="panel">
     <h3>业务时间线</h3>
     <table>
-      <thead><tr><th>类型</th><th>编码</th><th>状态</th><th>时间</th></tr></thead>
+      <thead><tr><th>类型</th><th>编码</th><th>状态</th><th>拒写码/桥接态（detail）</th><th>时间</th></tr></thead>
       <tbody>
         <tr v-for="(r,i) in events" :key="i">
           <td>{{ r.kind }}</td><td>{{ r.code }}</td><td>{{ r.status }}</td>
+          <td>
+            <span v-if="r.kind==='mark_write'">
+              {{ r.reject_code || "已写入" }} · {{ r.bridge_state }} · 正式增量 {{ r.official_delta }}
+            </span>
+            <span v-else>-</span>
+          </td>
           <td>{{ r.created_at }}</td>
         </tr>
       </tbody>

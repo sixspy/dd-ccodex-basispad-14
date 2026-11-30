@@ -21,6 +21,7 @@ window.SettleView = {
   <div>
     <div class="panel">
       <h3>新建结算批次</h3>
+      <p class="meta">空桩期结算只认人工来源正式标记；桥接假价不计入 MTM 合计。</p>
       <div class="row">
         <input v-model="title" style="max-width:280px" />
         <button class="btn" @click="create">生成草稿</button>
@@ -30,11 +31,12 @@ window.SettleView = {
     <div class="panel">
       <h3>结算批次</h3>
       <table>
-        <thead><tr><th>编码</th><th>标题</th><th>状态</th><th>官方</th><th>费率条数</th><th>MTM合计</th><th>操作</th></tr></thead>
+        <thead><tr><th>编码</th><th>标题</th><th>状态</th><th>官方</th><th>费率条数</th><th>MTM合计</th><th>预言机桥接态</th><th>操作</th></tr></thead>
         <tbody>
           <tr v-for="r in batches" :key="r.id">
             <td>{{ r.code }}</td><td>{{ r.title }}</td><td>{{ r.status }}</td>
             <td>{{ r.official }}</td><td>{{ r.funding_count }}</td><td>{{ r.mtm_total }}</td>
+            <td>{{ r.oracle_bridge_state }}{{ r.oracle_write_ban ? " · 禁写标" : "" }}</td>
             <td>
               <button class="btn secondary" v-if="r.status==='draft'" @click="lock(r.id)">锁定</button>
               <button class="btn" v-if="r.status==='locked'" @click="promote(r.id)">升正</button>

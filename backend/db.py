@@ -127,7 +127,40 @@ CREATE TABLE IF NOT EXISTS mark_prices(
   basis_bps REAL NOT NULL,
   status TEXT NOT NULL,
   as_of REAL NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual',
+  bridge_state TEXT NOT NULL DEFAULT 'stub',
+  official_usable INTEGER NOT NULL DEFAULT 1,
   UNIQUE(instrument_id)
+);
+CREATE TABLE IF NOT EXISTS oracle_bridge_state(
+  bridge_key TEXT PRIMARY KEY,
+  state TEXT NOT NULL,
+  write_ban INTEGER NOT NULL DEFAULT 1,
+  reason TEXT NOT NULL DEFAULT '',
+  updated_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS mark_write_ledger(
+  id INTEGER PRIMARY KEY,
+  instrument_id INTEGER,
+  source TEXT NOT NULL,
+  bridge_key TEXT,
+  bridge_state TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  reject_code TEXT NOT NULL DEFAULT '',
+  official_delta REAL NOT NULL DEFAULT 0,
+  actor TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '',
+  created_at REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oracle_lockbook(
+  id INTEGER PRIMARY KEY,
+  epoch TEXT NOT NULL,
+  path_choice TEXT NOT NULL,
+  mutex TEXT NOT NULL,
+  contested_note TEXT NOT NULL,
+  decision_note TEXT NOT NULL,
+  signed_by TEXT NOT NULL,
+  created_at REAL NOT NULL
 );
 CREATE TABLE IF NOT EXISTS margin_states(
   id INTEGER PRIMARY KEY,
@@ -519,10 +552,50 @@ def _seed(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, ddl: str) -> None:
+    cols = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    """老库就地补列/补种子；不删除、不重建既有数据。"""
+    _ensure_column(conn, "mark_prices", "source", "TEXT NOT NULL DEFAULT 'manual'")
+    _ensure_column(conn, "mark_prices", "bridge_state", "TEXT NOT NULL DEFAULT 'stub'")
+    _ensure_column(conn, "mark_prices", "official_usable", "INTEGER NOT NULL DEFAULT 1")
+
+
+def _seed_oracle(conn: sqlite3.Connection) -> None:
+    now = time.time()
+    for key in ("chain_oracle", "cex_bridge"):
+        conn.execute(
+            "INSERT INTO oracle_bridge_state(bridge_key,state,write_ban,reason,updated_at)"
+            " VALUES(?,?,?,?,?) ON CONFLICT(bridge_key) DO NOTHING",
+            (key, "stub", 1, "空桩未实现，桥接结果禁止写正式标记价", now),
+        )
+    if not conn.execute("SELECT 1 FROM oracle_lockbook LIMIT 1").fetchone():
+        conn.execute(
+            "INSERT INTO oracle_lockbook(epoch,path_choice,mutex,contested_note,decision_note,signed_by,created_at)"
+            " VALUES(?,?,?,?,?,?,?)",
+            (
+                "basispad-14",
+                "甲",
+                "oracle_mark_write",
+                "争用说明：同一时刻只允许一路持 oracle_mark_write 写正式标记；败方 409，零正式改。",
+                "甲乙取舍：空桩未实现走甲路径——正式标记零增拒写；乙路径影子草案本枪封存不启用，两路不得混用。",
+                "oracle_write_ban_case",
+                now,
+            ),
+        )
+    conn.commit()
+
+
 def init_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        _migrate(conn)
         _seed(conn)
+        _seed_oracle(conn)
 
 
 def audit(conn: sqlite3.Connection, actor: str, action: str, entity: str, entity_id, detail: str) -> None:

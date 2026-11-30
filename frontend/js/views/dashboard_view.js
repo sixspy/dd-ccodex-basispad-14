@@ -29,6 +29,8 @@ window.DashboardView = {
         { label: "官方结算", value: s.official_settle_batches ?? "-" },
         { label: "钱包余额合计", value: (s.wallet_balance_sum ?? 0).toFixed?.(2) ?? s.wallet_balance_sum },
         { label: "合计未实现盈亏", value: (s.aggregate_upnl ?? 0).toFixed?.(2) ?? s.aggregate_upnl },
+        { label: "预言机桥接态", value: s.oracle_bridge_state === "stub" ? "空桩未实现" : (s.oracle_bridge_state ?? "-") },
+        { label: "空桩拒写次数", value: s.oracle_rejected_writes ?? "-" },
       ];
     }
   }

@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from auth import current_user, require_roles
 from db import audit, connect, row_to_dict
 from models import ORDER_TYPES, SIDES, TICKET_STATUSES
+from oracle_policy import official_mark
 from policies import assert_writable_role, notional, round_px, round_qty
 
 router = APIRouter(prefix="/api/tickets", tags=["tickets"])
@@ -77,10 +78,8 @@ def create_ticket(body: TicketBody, user=Depends(require_roles("admin", "trader"
             if price is None:
                 raise HTTPException(400, "限价单须给 price")
             price = round_px(price, inst["tick_size"])
-        mark = conn.execute(
-            "SELECT mark FROM mark_prices WHERE instrument_id=?", (body.instrument_id,)
-        ).fetchone()
-        ref = price if price is not None else (mark["mark"] if mark else 0)
+        official_px, _msrc = official_mark(conn, body.instrument_id, 0.0)
+        ref = price if price is not None else official_px
         lim = conn.execute(
             "SELECT * FROM risk_limits WHERE sleeve_id=? AND (instrument_id IS NULL OR instrument_id=?)",
             (body.sleeve_id, body.instrument_id),
